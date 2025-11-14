@@ -41,8 +41,10 @@ def update_entire_marketplace(headers: dict, output: pathlib.Path):
    images.mkdir(parents=True, exist_ok=True)
    last_date = info_data['last_date']
    item = None
-   for item in get_all(headers, f'LastModifiedDate gt {last_date}'):
-      print(item['Title']['NEUTRAL'])
+   for item in get_batch(headers, f'LastModifiedDate gt {last_date}', 'LastModifiedDate'):
+      title = item['Title']['NEUTRAL']
+      time = item['LastModifiedDate']
+      print(f'{title} - {time}')
       save_item(item, data, images)
    if item is not None:
       with open(info, 'w', encoding='utf-8') as file:
@@ -82,7 +84,7 @@ def login(email: str, password: str) -> dict:
    attempt1.raise_for_status()
    return attempt1.json()
 
-def subfilters(headers: dict):
+def batches(headers: dict):
    last_search = request('Catalog/SearchItems', {'Count': 1, 'OrderBy': 'CreationDate desc'}, headers)
    last_date = datetime.datetime.fromisoformat(last_search['data']['Items'][0]['CreationDate'])
    start_date = None
@@ -108,7 +110,7 @@ def subfilters(headers: dict):
          return
 
 def get_all(headers: dict, filter: str | None):
-   filters = subfilters(headers)
+   filters = batches(headers)
    for (subfilter, amount) in filters:
       print(f'{amount} batch: {subfilter}')
       use_filter = subfilter if filter is None else f'({subfilter}) and {filter}'
