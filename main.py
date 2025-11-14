@@ -41,10 +41,8 @@ def subfilters(headers: dict):
       search = request('Catalog/SearchItems', {'Count': 1, 'Filter': filter}, headers)
       amount: int = search['data']['TotalCount']
       if amount > 10000:
-         if start_date is None:
-            end_date /= 2
-         else:
-            end_date = start_date + (end_date - start_date) / 2
+         fake_start = datetime.datetime.min.replace(tzinfo=datetime.UTC) if start_date is None else start_date
+         end_date = fake_start + (end_date - fake_start) / 2
       elif amount == 0:
          start_date = end_date
          end_date = end_date + (last_date - end_date) / 2
@@ -137,6 +135,35 @@ def print_most_rated_character_creator(database: pathlib.Path):
       if i >= 100:
          break
 
+def print_free_character_creator(database: pathlib.Path):
+   for path in database.iterdir():
+      with open(path, 'r', encoding='utf-8') as file:
+         data = json.load(file)
+      if 'ContentType' not in data or data['ContentType'] != 'PersonaDurable':
+         continue
+      if 'Price' in data and len(data['Price']['Prices']) > 0:
+         price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
+      else:
+         continue
+      if price > 0:
+         continue
+      name = data['Title']['NEUTRAL']
+      creator = data['DisplayProperties'].get('creatorName')
+      kind = data['DisplayProperties']['pieceType']
+      print(path)
+      print(f'{kind} - "{name}" by {creator}')
+
+def print_hidden(database: pathlib.Path):
+   for path in database.iterdir():
+      with open(path, 'r', encoding='utf-8') as file:
+         data = json.load(file)
+      if 'hidden_offer' not in data['Tags']:
+         continue
+      name = data['Title']['NEUTRAL']
+      creator = data['DisplayProperties'].get('creatorName')
+      print(path)
+      print(f'"{name}" by {creator}')
+
 def print_most_expensive(database: pathlib.Path):
    prices: list[tuple[int, pathlib.Path]] = []
    for path in database.iterdir():
@@ -203,7 +230,7 @@ def print_all_currencies(database: pathlib.Path):
                currencies.add(currency)
 
 def main():
-   print_most_rated_character_creator(pathlib.Path('marketplace/data'))
+   print_hidden(pathlib.Path('marketplace/data'))
    return
    headers = authenticate()
    download_entire_marketplace(headers, pathlib.Path('marketplace'))
