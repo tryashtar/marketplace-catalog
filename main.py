@@ -111,6 +111,22 @@ def find_most_rated(database: pathlib.Path):
       if i >= 100:
          break
 
+def find_most_expensive(database: pathlib.Path):
+   prices: list[tuple[int, pathlib.Path]] = []
+   for path in database.iterdir():
+      with open(path, 'r', encoding='utf-8') as file:
+         data = json.load(file)
+      if 'Price' in data and len(data['Price']['Prices']) > 0:
+         price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
+         if price >= 1000000:
+            continue
+         insert = (price, path)
+         bisect.insort(prices, insert, key=lambda x: -x[0])
+   for i, (price, path) in enumerate(prices):
+      print(i + 1, price, path)
+      if i >= 100:
+         break
+
 def find_most_profitable(database: pathlib.Path):
    profits: list[tuple[int, pathlib.Path]] = []
    for path in database.iterdir():
@@ -130,25 +146,20 @@ def find_most_profitable(database: pathlib.Path):
 
 def find_most_profitable_creator(database: pathlib.Path):
    profits: dict[str, int] = {}
-   creator_names: dict[str, set[str]] = {}
    for path in database.iterdir():
       with open(path, 'r', encoding='utf-8') as file:
          data = json.load(file)
-      if 'Rating' in data and 'Price' in data and 'CreatorEntity' in data:
+      if 'Rating' in data and 'Price' in data and 'DisplayProperties' in data:
          ratings = data['Rating']['TotalCount']
          price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
-         creator = data['CreatorEntity']['Id']
+         creator = data['DisplayProperties']['creatorName']
          if price >= 1000000:
             continue
          if creator not in profits:
             profits[creator] = 0
          profits[creator] += ratings * price
-         if creator not in creator_names:
-            creator_names[creator] = set()
-         if 'DisplayProperties' in data:
-            creator_names[creator].add(data['DisplayProperties']['creatorName'])
    for i, (creator, profit) in enumerate(sorted(profits.items(), key=lambda x: x[1], reverse=True)):
-      print(i + 1, creator_names[creator], profit)
+      print(i + 1, creator, profit)
       if i >= 100:
          break
 
