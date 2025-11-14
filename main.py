@@ -5,7 +5,11 @@ import pathlib
 
 def main():
    headers = authenticate()
-   update_entire_marketplace(headers, pathlib.Path('marketplace'))
+   marketplace = pathlib.Path('marketplace')
+   if not marketplace.exists():
+      download_entire_marketplace(headers, marketplace)
+   else:
+      update_entire_marketplace(headers, marketplace)
 
 def download_entire_marketplace(headers: dict, output: pathlib.Path):
    data = output / 'data'
