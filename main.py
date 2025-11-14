@@ -41,8 +41,10 @@ def subfilters(headers: dict):
       search = request('Catalog/SearchItems', {'Count': 1, 'Filter': filter}, headers)
       amount: int = search['data']['TotalCount']
       if amount > 10000:
-         fake_start = datetime.datetime.min.replace(tzinfo=datetime.UTC) if start_date is None else start_date
-         end_date = fake_start + (end_date - fake_start) / 2
+         if start_date is None:
+            end_date /= 2
+         else:
+            end_date = start_date + (end_date - start_date) / 2
       elif amount == 0:
          start_date = end_date
          end_date = end_date + (last_date - end_date) / 2
@@ -95,23 +97,47 @@ def download_entire_marketplace(headers: dict, output: pathlib.Path):
          with open(img_path, 'wb') as file:
             file.write(img_data.content)
 
-def find_most_rated(database: pathlib.Path):
-   ratings: list[tuple[int, pathlib.Path]] = []
+def print_most_rated(database: pathlib.Path):
+   ratings: list[tuple[int, int | None, str, str | None]] = []
    for path in database.iterdir():
       with open(path, 'r', encoding='utf-8') as file:
          data = json.load(file)
       if 'Rating' in data:
-         prev_best = 0 if len(ratings) == 0 else ratings[0][0]
-         insert = (data['Rating']['TotalCount'], path)
+         if 'Price' in data and len(data['Price']['Prices']) > 0:
+            price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
+         else:
+            price = None
+         if price is None or price == 0:
+            continue
+         insert = (data['Rating']['TotalCount'], price, data['Title']['NEUTRAL'], data['DisplayProperties'].get('creatorName'))
          bisect.insort(ratings, insert, key=lambda x: -x[0])
-         if insert[0] > prev_best:
-            print(f'New best: {insert[0]} {path}')
-   for i, (rating, path) in enumerate(ratings):
-      print(i + 1, rating, path)
+   for i, (rating, price, name, creator) in enumerate(ratings):
+      print(f'{i + 1}. "{name}" by {creator} ({rating} ratings) ({price} minecoins)')
       if i >= 100:
          break
 
-def find_most_expensive(database: pathlib.Path):
+def print_most_rated_character_creator(database: pathlib.Path):
+   ratings: list[tuple[int, int | None, str, str | None]] = []
+   for path in database.iterdir():
+      with open(path, 'r', encoding='utf-8') as file:
+         data = json.load(file)
+      if 'ContentType' not in data or 'Persona' not in data['ContentType']:
+         continue
+      if 'Rating' in data:
+         if 'Price' in data and len(data['Price']['Prices']) > 0:
+            price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
+         else:
+            price = None
+         if price is None or price == 0:
+            continue
+         insert = (data['Rating']['TotalCount'], price, data['Title']['NEUTRAL'], data['DisplayProperties'].get('creatorName'))
+         bisect.insort(ratings, insert, key=lambda x: -x[0])
+   for i, (rating, price, name, creator) in enumerate(ratings):
+      print(f'{i + 1}. "{name}" by {creator} ({rating} ratings) ({price} minecoins)')
+      if i >= 100:
+         break
+
+def print_most_expensive(database: pathlib.Path):
    prices: list[tuple[int, pathlib.Path]] = []
    for path in database.iterdir():
       with open(path, 'r', encoding='utf-8') as file:
@@ -127,8 +153,8 @@ def find_most_expensive(database: pathlib.Path):
       if i >= 100:
          break
 
-def find_most_profitable(database: pathlib.Path):
-   profits: list[tuple[int, pathlib.Path]] = []
+def print_highest_grossing(database: pathlib.Path):
+   profits: list[tuple[int, str, str]] = []
    for path in database.iterdir():
       with open(path, 'r', encoding='utf-8') as file:
          data = json.load(file)
@@ -137,33 +163,33 @@ def find_most_profitable(database: pathlib.Path):
          price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
          if price >= 1000000:
             continue
-         insert = (ratings * price, path)
+         insert = (ratings * price, data['Title']['NEUTRAL'], data['DisplayProperties'].get('creatorName'))
          bisect.insort(profits, insert, key=lambda x: -x[0])
-   for i, (profit, path) in enumerate(profits):
-      print(i + 1, profit, path)
+   for i, (profit, name, creator) in enumerate(profits):
+      print(f'{i + 1}. "{name}" by {creator} ({profit} minecoins)')
       if i >= 100:
          break
 
-def find_most_profitable_creator(database: pathlib.Path):
-   profits: dict[str, int] = {}
+def print_highest_grossing_creators(database: pathlib.Path):
+   profits: dict[str | None, int] = {}
    for path in database.iterdir():
       with open(path, 'r', encoding='utf-8') as file:
          data = json.load(file)
       if 'Rating' in data and 'Price' in data and 'DisplayProperties' in data:
          ratings = data['Rating']['TotalCount']
          price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
-         creator = data['DisplayProperties']['creatorName']
+         creator = data['DisplayProperties'].get('creatorName')
          if price >= 1000000:
             continue
          if creator not in profits:
             profits[creator] = 0
          profits[creator] += ratings * price
    for i, (creator, profit) in enumerate(sorted(profits.items(), key=lambda x: x[1], reverse=True)):
-      print(i + 1, creator, profit)
+      print(f'{i + 1}. "{creator}" ({profit} minecoins)')
       if i >= 100:
          break
 
-def find_all_currencies(database: pathlib.Path):
+def print_all_currencies(database: pathlib.Path):
    currencies: set[str] = set()
    for path in database.iterdir():
       with open(path, 'r', encoding='utf-8') as file:
@@ -177,7 +203,7 @@ def find_all_currencies(database: pathlib.Path):
                currencies.add(currency)
 
 def main():
-   find_most_profitable_creator(pathlib.Path('marketplace/data'))
+   print_most_rated_character_creator(pathlib.Path('marketplace/data'))
    return
    headers = authenticate()
    download_entire_marketplace(headers, pathlib.Path('marketplace'))
