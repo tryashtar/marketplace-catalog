@@ -2,6 +2,7 @@ import requests
 import datetime
 import json
 import pathlib
+import bisect
 
 def request(path: str, data: dict, headers: dict = {}) -> dict:
    result = response(path, data, headers)
@@ -55,7 +56,7 @@ def subfilters(headers: dict):
 def search(headers: dict):
    filters = subfilters(headers)
    for (filter, amount) in filters:
-      print(f'batch from {filter} with {amount} items')
+      print(f'{amount} batch: {filter}')
       token = None
       while True:
          search = request('Catalog/SearchItems', {'Count': 300, 'ContinuationToken': token, 'Filter': filter, 'OrderBy': 'CreationDate'}, headers)
@@ -65,7 +66,7 @@ def search(headers: dict):
             break
          token = search['data']['ContinuationToken']
 
-def main():
+def authenticate() -> dict:
    with open('account.json', 'r', encoding='utf-8') as file:
       account_data = json.load(file)
    account = login(account_data['email'], account_data['password'])
@@ -73,23 +74,102 @@ def main():
    token = account['data']['EntityToken']['EntityToken']
    entity_response = request('Authentication/GetEntityToken', {'Entity': {'Id': playfab, 'Type': 'master_player_account'}}, {'X-EntityToken': token})
    entity_token = entity_response['data']['EntityToken']
-   headers = {'X-EntityToken': entity_token}
-   output = pathlib.Path('marketplace')
+   return {'X-EntityToken': entity_token}
+
+def download_entire_marketplace(headers: dict, output: pathlib.Path):
+   data = output / 'data'
    images = output / 'images'
    output.mkdir(parents=True, exist_ok=True)
    images.mkdir(parents=True, exist_ok=True)
    for item in search(headers):
-      out_path = output / (item['Id'] + '.json')
-      if not out_path.exists():
-         with open(out_path, 'w', encoding='utf-8') as file:
-            json.dump(item, file, indent=2)
+      out_path = data / (item['Id'] + '.json')
+      #with open(out_path, 'w', encoding='utf-8') as file:
+      #   json.dump(item, file, indent=2)
       for entry in item['Images']:
          img_path = images / entry['Id']
-         if not img_path.exists():
-            img_data = requests.get(entry['Url'])
-            img_data.raise_for_status()
-            with open(img_path, 'wb') as file:
-               file.write(img_data.content)
+
+         if img_path.exists(): continue
+
+         img_data = requests.get(entry['Url'])
+         img_data.raise_for_status()
+         with open(img_path, 'wb') as file:
+            file.write(img_data.content)
+
+def find_most_rated(database: pathlib.Path):
+   ratings: list[tuple[int, pathlib.Path]] = []
+   for path in database.iterdir():
+      with open(path, 'r', encoding='utf-8') as file:
+         data = json.load(file)
+      if 'Rating' in data:
+         prev_best = 0 if len(ratings) == 0 else ratings[0][0]
+         insert = (data['Rating']['TotalCount'], path)
+         bisect.insort(ratings, insert, key=lambda x: -x[0])
+         if insert[0] > prev_best:
+            print(f'New best: {insert[0]} {path}')
+   for i, (rating, path) in enumerate(ratings):
+      print(i + 1, rating, path)
+      if i >= 100:
+         break
+
+def find_most_profitable(database: pathlib.Path):
+   profits: list[tuple[int, pathlib.Path]] = []
+   for path in database.iterdir():
+      with open(path, 'r', encoding='utf-8') as file:
+         data = json.load(file)
+      if 'Rating' in data and 'Price' in data:
+         ratings = data['Rating']['TotalCount']
+         price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
+         if price >= 1000000:
+            continue
+         insert = (ratings * price, path)
+         bisect.insort(profits, insert, key=lambda x: -x[0])
+   for i, (profit, path) in enumerate(profits):
+      print(i + 1, profit, path)
+      if i >= 100:
+         break
+
+def find_most_profitable_creator(database: pathlib.Path):
+   profits: dict[str, int] = {}
+   creator_names: dict[str, set[str]] = {}
+   for path in database.iterdir():
+      with open(path, 'r', encoding='utf-8') as file:
+         data = json.load(file)
+      if 'Rating' in data and 'Price' in data and 'CreatorEntity' in data:
+         ratings = data['Rating']['TotalCount']
+         price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
+         creator = data['CreatorEntity']['Id']
+         if price >= 1000000:
+            continue
+         if creator not in profits:
+            profits[creator] = 0
+         profits[creator] += ratings * price
+         if creator not in creator_names:
+            creator_names[creator] = set()
+         if 'DisplayProperties' in data:
+            creator_names[creator].add(data['DisplayProperties']['creatorName'])
+   for i, (creator, profit) in enumerate(sorted(profits.items(), key=lambda x: x[1], reverse=True)):
+      print(i + 1, creator_names[creator], profit)
+      if i >= 100:
+         break
+
+def find_all_currencies(database: pathlib.Path):
+   currencies: set[str] = set()
+   for path in database.iterdir():
+      with open(path, 'r', encoding='utf-8') as file:
+         data = json.load(file)
+      if 'Price' in data:
+         for price in data['Price']['Prices']:
+            for amount in price['Amounts']:
+               currency = amount['CurrencyId']
+               if currency not in currencies:
+                  print(currency)
+               currencies.add(currency)
+
+def main():
+   find_most_profitable_creator(pathlib.Path('marketplace/data'))
+   return
+   headers = authenticate()
+   download_entire_marketplace(headers, pathlib.Path('marketplace'))
 
 if __name__ == '__main__':
    main()
