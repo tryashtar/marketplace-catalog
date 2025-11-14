@@ -2,17 +2,71 @@ import requests
 import datetime
 import json
 import pathlib
-import bisect
+
+def main():
+   headers = authenticate()
+   update_entire_marketplace(headers, pathlib.Path('marketplace'))
+
+def download_entire_marketplace(headers: dict, output: pathlib.Path):
+   data = output / 'data'
+   images = output / 'images'
+   info = output / 'download.json'
+   data.mkdir(parents=True, exist_ok=True)
+   images.mkdir(parents=True, exist_ok=True)
+   item = None
+   for item in get_all(headers, None):
+      save_item(item, data, images)
+   if item is not None:
+      with open(info, 'w', encoding='utf-8') as file:
+         json.dump({'last_date': item['LastModifiedDate']}, file)
+
+def save_item(item: dict, data: pathlib.Path, images: pathlib.Path):
+   out_path = data / (item['Id'] + '.json')
+   with open(out_path, 'w', encoding='utf-8') as file:
+      json.dump(item, file, indent=2)
+   for entry in item['Images']:
+      img_path = images / entry['Id']
+      img_data = requests.get(entry['Url'])
+      img_data.raise_for_status()
+      with open(img_path, 'wb') as file:
+         file.write(img_data.content)
+
+def update_entire_marketplace(headers: dict, output: pathlib.Path):
+   data = output / 'data'
+   images = output / 'images'
+   info = output / 'download.json'
+   with open(info, 'r', encoding='utf-8') as file:
+      info_data = json.load(file)
+   data.mkdir(parents=True, exist_ok=True)
+   images.mkdir(parents=True, exist_ok=True)
+   last_date = info_data['last_date']
+   item = None
+   for item in get_all(headers, f'LastModifiedDate gt {last_date}'):
+      print(item['Title']['NEUTRAL'])
+      save_item(item, data, images)
+   if item is not None:
+      with open(info, 'w', encoding='utf-8') as file:
+         json.dump({'last_date': item['LastModifiedDate']}, file)
+
+def response(path: str, data: dict, headers: dict = {}) -> requests.Response:
+   minecraft_titleid = '20ca2'
+   url = f'https://{minecraft_titleid}.playfabapi.com/{path}'
+   return requests.post(url, json=data | {'TitleId': minecraft_titleid}, headers=headers)
 
 def request(path: str, data: dict, headers: dict = {}) -> dict:
    result = response(path, data, headers)
    result.raise_for_status()
    return result.json()
 
-def response(path: str, data: dict, headers: dict = {}) -> requests.Response:
-   minecraft_titleid = '20ca2'
-   url = f'https://{minecraft_titleid}.playfabapi.com/{path}'
-   return requests.post(url, json=data | {'TitleId': minecraft_titleid}, headers=headers)
+def authenticate() -> dict:
+   with open('account.json', 'r', encoding='utf-8') as file:
+      account_data = json.load(file)
+   account = login(account_data['email'], account_data['password'])
+   playfab = account['data']['PlayFabId']
+   token = account['data']['EntityToken']['EntityToken']
+   entity_response = request('Authentication/GetEntityToken', {'Entity': {'Id': playfab, 'Type': 'master_player_account'}}, {'X-EntityToken': token})
+   entity_token = entity_response['data']['EntityToken']
+   return {'X-EntityToken': entity_token}
 
 def login(email: str, password: str) -> dict:
    data = {
@@ -53,187 +107,23 @@ def subfilters(headers: dict):
       if start_date == end_date:
          return
 
-def search(headers: dict):
+def get_all(headers: dict, filter: str | None):
    filters = subfilters(headers)
-   for (filter, amount) in filters:
-      print(f'{amount} batch: {filter}')
-      token = None
-      while True:
-         search = request('Catalog/SearchItems', {'Count': 300, 'ContinuationToken': token, 'Filter': filter, 'OrderBy': 'CreationDate'}, headers)
-         for item in search['data']['Items']:
-            yield item
-         if 'ContinuationToken' not in search['data']:
-            break
-         token = search['data']['ContinuationToken']
+   for (subfilter, amount) in filters:
+      print(f'{amount} batch: {subfilter}')
+      use_filter = subfilter if filter is None else f'({subfilter}) and {filter}'
+      for item in get_batch(headers, use_filter, 'CreationDate'):
+         yield item
 
-def authenticate() -> dict:
-   with open('account.json', 'r', encoding='utf-8') as file:
-      account_data = json.load(file)
-   account = login(account_data['email'], account_data['password'])
-   playfab = account['data']['PlayFabId']
-   token = account['data']['EntityToken']['EntityToken']
-   entity_response = request('Authentication/GetEntityToken', {'Entity': {'Id': playfab, 'Type': 'master_player_account'}}, {'X-EntityToken': token})
-   entity_token = entity_response['data']['EntityToken']
-   return {'X-EntityToken': entity_token}
-
-def download_entire_marketplace(headers: dict, output: pathlib.Path):
-   data = output / 'data'
-   images = output / 'images'
-   output.mkdir(parents=True, exist_ok=True)
-   images.mkdir(parents=True, exist_ok=True)
-   for item in search(headers):
-      out_path = data / (item['Id'] + '.json')
-      #with open(out_path, 'w', encoding='utf-8') as file:
-      #   json.dump(item, file, indent=2)
-      for entry in item['Images']:
-         img_path = images / entry['Id']
-
-         if img_path.exists(): continue
-
-         img_data = requests.get(entry['Url'])
-         img_data.raise_for_status()
-         with open(img_path, 'wb') as file:
-            file.write(img_data.content)
-
-def print_most_rated(database: pathlib.Path):
-   ratings: list[tuple[int, int | None, str, str | None]] = []
-   for path in database.iterdir():
-      with open(path, 'r', encoding='utf-8') as file:
-         data = json.load(file)
-      if 'Rating' in data:
-         if 'Price' in data and len(data['Price']['Prices']) > 0:
-            price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
-         else:
-            price = None
-         if price is None or price == 0:
-            continue
-         insert = (data['Rating']['TotalCount'], price, data['Title']['NEUTRAL'], data['DisplayProperties'].get('creatorName'))
-         bisect.insort(ratings, insert, key=lambda x: -x[0])
-   for i, (rating, price, name, creator) in enumerate(ratings):
-      print(f'{i + 1}. "{name}" by {creator} ({rating} ratings) ({price} minecoins)')
-      if i >= 100:
+def get_batch(headers: dict, filter: str, order: str):
+   token: str | None = None
+   while True:
+      search = request('Catalog/SearchItems', {'Count': 300, 'ContinuationToken': token, 'Filter': filter, 'OrderBy': order}, headers)
+      for item in search['data']['Items']:
+         yield item
+      if 'ContinuationToken' not in search['data']:
          break
-
-def print_most_rated_character_creator(database: pathlib.Path):
-   ratings: list[tuple[int, int | None, str, str | None]] = []
-   for path in database.iterdir():
-      with open(path, 'r', encoding='utf-8') as file:
-         data = json.load(file)
-      if 'ContentType' not in data or 'Persona' not in data['ContentType']:
-         continue
-      if 'Rating' in data:
-         if 'Price' in data and len(data['Price']['Prices']) > 0:
-            price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
-         else:
-            price = None
-         if price is None or price == 0:
-            continue
-         insert = (data['Rating']['TotalCount'], price, data['Title']['NEUTRAL'], data['DisplayProperties'].get('creatorName'))
-         bisect.insort(ratings, insert, key=lambda x: -x[0])
-   for i, (rating, price, name, creator) in enumerate(ratings):
-      print(f'{i + 1}. "{name}" by {creator} ({rating} ratings) ({price} minecoins)')
-      if i >= 100:
-         break
-
-def print_free_character_creator(database: pathlib.Path):
-   for path in database.iterdir():
-      with open(path, 'r', encoding='utf-8') as file:
-         data = json.load(file)
-      if 'ContentType' not in data or data['ContentType'] != 'PersonaDurable':
-         continue
-      if 'Price' in data and len(data['Price']['Prices']) > 0:
-         price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
-      else:
-         continue
-      if price > 0:
-         continue
-      name = data['Title']['NEUTRAL']
-      creator = data['DisplayProperties'].get('creatorName')
-      kind = data['DisplayProperties']['pieceType']
-      print(path)
-      print(f'{kind} - "{name}" by {creator}')
-
-def print_hidden(database: pathlib.Path):
-   for path in database.iterdir():
-      with open(path, 'r', encoding='utf-8') as file:
-         data = json.load(file)
-      if 'hidden_offer' not in data['Tags']:
-         continue
-      name = data['Title']['NEUTRAL']
-      creator = data['DisplayProperties'].get('creatorName')
-      print(path)
-      print(f'"{name}" by {creator}')
-
-def print_most_expensive(database: pathlib.Path):
-   prices: list[tuple[int, pathlib.Path]] = []
-   for path in database.iterdir():
-      with open(path, 'r', encoding='utf-8') as file:
-         data = json.load(file)
-      if 'Price' in data and len(data['Price']['Prices']) > 0:
-         price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
-         if price >= 1000000:
-            continue
-         insert = (price, path)
-         bisect.insort(prices, insert, key=lambda x: -x[0])
-   for i, (price, path) in enumerate(prices):
-      print(i + 1, price, path)
-      if i >= 100:
-         break
-
-def print_highest_grossing(database: pathlib.Path):
-   profits: list[tuple[int, str, str]] = []
-   for path in database.iterdir():
-      with open(path, 'r', encoding='utf-8') as file:
-         data = json.load(file)
-      if 'Rating' in data and 'Price' in data:
-         ratings = data['Rating']['TotalCount']
-         price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
-         if price >= 1000000:
-            continue
-         insert = (ratings * price, data['Title']['NEUTRAL'], data['DisplayProperties'].get('creatorName'))
-         bisect.insort(profits, insert, key=lambda x: -x[0])
-   for i, (profit, name, creator) in enumerate(profits):
-      print(f'{i + 1}. "{name}" by {creator} ({profit} minecoins)')
-      if i >= 100:
-         break
-
-def print_highest_grossing_creators(database: pathlib.Path):
-   profits: dict[str | None, int] = {}
-   for path in database.iterdir():
-      with open(path, 'r', encoding='utf-8') as file:
-         data = json.load(file)
-      if 'Rating' in data and 'Price' in data and 'DisplayProperties' in data:
-         ratings = data['Rating']['TotalCount']
-         price = data['Price']['Prices'][0]['Amounts'][0]['Amount']
-         creator = data['DisplayProperties'].get('creatorName')
-         if price >= 1000000:
-            continue
-         if creator not in profits:
-            profits[creator] = 0
-         profits[creator] += ratings * price
-   for i, (creator, profit) in enumerate(sorted(profits.items(), key=lambda x: x[1], reverse=True)):
-      print(f'{i + 1}. "{creator}" ({profit} minecoins)')
-      if i >= 100:
-         break
-
-def print_all_currencies(database: pathlib.Path):
-   currencies: set[str] = set()
-   for path in database.iterdir():
-      with open(path, 'r', encoding='utf-8') as file:
-         data = json.load(file)
-      if 'Price' in data:
-         for price in data['Price']['Prices']:
-            for amount in price['Amounts']:
-               currency = amount['CurrencyId']
-               if currency not in currencies:
-                  print(currency)
-               currencies.add(currency)
-
-def main():
-   print_hidden(pathlib.Path('marketplace/data'))
-   return
-   headers = authenticate()
-   download_entire_marketplace(headers, pathlib.Path('marketplace'))
+      token = search['data']['ContinuationToken']
 
 if __name__ == '__main__':
    main()
