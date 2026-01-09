@@ -31,29 +31,25 @@ def download_entire_marketplace(output: pathlib.Path, headers: dict):
                save_download_info(info_data, info)
    print('Searching for new items...')
    download('CreationDate', 'created')
-   #print('Searching for updated items...')
-   #download('LastModifiedDate', 'modified')
+   print('Searching for updated items...')
+   download('LastModifiedDate', 'modified')
 
 def load_download_info(path: pathlib.Path) -> DownloadInfo:
+   result: DownloadInfo = {'modified': None, 'created': None}
    if path.exists():
       with open(path, 'r', encoding='utf-8') as file:
          data = json.load(file)
          if data['modified'] is not None:
-            data['modified'] = datetime.datetime.fromisoformat(data['modified'])
+            result['modified'] = datetime.datetime.fromisoformat(data['modified'])
          if data['created'] is not None:
-            data['created'] = datetime.datetime.fromisoformat(data['created'])
-         return data
-   return {'modified': None, 'created': None}
+            result['created'] = datetime.datetime.fromisoformat(data['created'])
+   return result
 
 def save_download_info(data: DownloadInfo, path: pathlib.Path):
-   result = {}
-   if data['modified'] is None:
-      result['modified'] = None
-   else:
+   result: dict = {'modified': None, 'created': None}
+   if data['modified'] is not None:
       result['modified'] = datetime.datetime.isoformat(data['modified'])
-   if data['created'] is None:
-      result['created'] = None
-   else:
+   if data['created'] is not None:
       result['created'] = datetime.datetime.isoformat(data['created'])
    with open(path, 'w', encoding='utf-8') as file:
       json.dump(result, file)
