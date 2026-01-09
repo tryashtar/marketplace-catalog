@@ -14,6 +14,10 @@ def main():
 def download_entire_marketplace(output: pathlib.Path, headers: dict):
    items = output / 'items'
    images = output / 'images'
+   content = output / 'content'
+   items.mkdir(parents=True, exist_ok=True)
+   images.mkdir(parents=True, exist_ok=True)
+   content.mkdir(parents=True, exist_ok=True)
    info = output / 'download.json'
    info_data = load_download_info(info)
    def download(order: str, cache_key: str):
@@ -22,7 +26,7 @@ def download_entire_marketplace(output: pathlib.Path, headers: dict):
          print(f'Found a batch of {batch['count']} items')
          if info_data[cache_key] is None or info_data[cache_key] <= batch['end']:
             for item in get_batch(order, batch['filter'], headers):
-               save_item(item, items, images)
+               save_item(item, items, images, content)
                info_data[cache_key] = datetime.datetime.fromisoformat(item[order])
                save_download_info(info_data, info)
    print('Searching for new items...')
@@ -54,7 +58,7 @@ def save_download_info(data: DownloadInfo, path: pathlib.Path):
    with open(path, 'w', encoding='utf-8') as file:
       json.dump(result, file)
 
-def save_item(item: dict, data: pathlib.Path, images: pathlib.Path):
+def save_item(item: dict, data: pathlib.Path, images: pathlib.Path, content: pathlib.Path):
    print(f'\t{item['Title']['NEUTRAL']}')
    print(f'\t\t{item['Id']}')
    print(f'\t\tcreated {item['CreationDate']}, modified {item['LastModifiedDate']}')
@@ -68,6 +72,14 @@ def save_item(item: dict, data: pathlib.Path, images: pathlib.Path):
          img_data.raise_for_status()
          with open(img_path, 'wb') as file:
             file.write(img_data.content)
+   for entry in item['Contents']:
+      content_path = content / entry['Id']
+      if not content_path.exists():
+         content_data = requests.get(entry['Url'])
+         if content_data.status_code != 404:
+            content_data.raise_for_status()
+            with open(content_path, 'wb') as file:
+               file.write(content_data.content)
 
 def request(path: str, data: dict, headers: dict = {}) -> dict:
    result = response(path, data, headers)
