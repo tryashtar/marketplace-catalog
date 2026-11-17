@@ -1,14 +1,16 @@
-import typing
-import requests
 import datetime
 import json
 import pathlib
+import sys
+import typing
+
+import requests
 
 DownloadInfo = typing.TypedDict('DownloadInfo', {'modified': datetime.datetime | None, 'created': datetime.datetime | None})
 
 def main():
    headers = authenticate()
-   marketplace = pathlib.Path('marketplace')
+   marketplace = pathlib.Path(sys.argv[1])
    download_entire_marketplace(marketplace, headers)
 
 def download_entire_marketplace(output: pathlib.Path, headers: dict):
@@ -77,12 +79,12 @@ def save_item(item: dict, data: pathlib.Path, images: pathlib.Path, content: pat
             with open(content_path, 'wb') as file:
                file.write(content_data.content)
 
-def request(path: str, data: dict, headers: dict = {}) -> dict:
+def request(path: str, data: dict, headers: dict) -> dict:
    result = response(path, data, headers)
    result.raise_for_status()
    return result.json()
 
-def response(path: str, data: dict, headers: dict = {}) -> requests.Response:
+def response(path: str, data: dict, headers: dict) -> requests.Response:
    minecraft_titleid = '20ca2'
    url = f'https://{minecraft_titleid}.playfabapi.com/{path}'
    return requests.post(url, json=data | {'TitleId': minecraft_titleid}, headers=headers)
@@ -102,12 +104,12 @@ def login(email: str, password: str) -> dict:
       'Email': email,
       'Password': password,
    }
-   attempt1 = response('Client/LoginWithEmailAddress', data)
+   attempt1 = response('Client/LoginWithEmailAddress', data, {})
    if attempt1.status_code == 401:
       result = attempt1.json()
       if result['errorCode'] == 1001:
-         request('Client/RegisterPlayFabUser', data | {'RequireBothUsernameAndEmail': False})
-         return request('Client/LoginWithEmailAddress', data)
+         request('Client/RegisterPlayFabUser', data | {'RequireBothUsernameAndEmail': False}, {})
+         return request('Client/LoginWithEmailAddress', data, {})
    attempt1.raise_for_status()
    return attempt1.json()
 
@@ -160,8 +162,7 @@ def get_batch(order: str, filter: str, headers: dict) -> typing.Iterable[dict]:
       search = request('Catalog/SearchItems', {'Count': 200, 'ContinuationToken': token, 'Filter': filter, 'OrderBy': order}, headers)
       ids = [x['Id'] for x in search['data']['Items']]
       full_get = request('Catalog/GetItems', {'Ids': ids}, headers)
-      for item in full_get['data']['Items']:
-         yield item
+      yield from full_get['data']['Items']
       if 'ContinuationToken' not in search['data']:
          break
       token = search['data']['ContinuationToken']
